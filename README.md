@@ -18,7 +18,7 @@ Drafts and sent mail can use any allowlisted alias or custom-domain address of t
 
 - Docker (with Compose), or Bun ≥ 1.4 for local development
 - An iCloud Mail address and an [app-specific password](https://support.apple.com/102654)
-- Optional: Cloudflare Tunnel (`cloudflared`) to expose the server to remote bots
+- Optional: a reverse proxy or tunnel to expose the server to remote bots
 
 ## Quick start
 
@@ -28,7 +28,7 @@ docker compose up -d --build
 curl http://127.0.0.1:3000/healthz   # → ok
 ```
 
-The MCP endpoint is `http://127.0.0.1:${PORT}/mcp` (Streamable HTTP, `Authorization: Bearer <token>`). It listens on 127.0.0.1 only; publish it with Cloudflare Tunnel.
+The MCP endpoint is `http://127.0.0.1:${PORT}/mcp` (Streamable HTTP, `Authorization: Bearer <token>`). It listens on 127.0.0.1 by default; expose it to remote bots with any HTTPS reverse proxy or tunnel (see the full documentation).
 
 ## Development
 

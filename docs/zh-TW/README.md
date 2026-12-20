@@ -26,7 +26,7 @@
 
 - Docker 和 Docker Compose（正式部署）；本機開發則需要 Bun 1.4 以上
 - iCloud Mail 信箱，以及一組 Apple ID 專用密碼
-- 讓遠端 Bot 連線時需要：一個 Cloudflare 帳號和 `cloudflared`（Cloudflare Tunnel）
+- 讓遠端 Bot 連線時，需要一個能轉發到本機 port 的 HTTPS 反向代理或 tunnel
 
 ## 1. 產生 Apple ID 專用密碼
 
@@ -83,43 +83,25 @@ docker compose logs -f
 docker compose up -d --build
 ```
 
-## 4. 用 Cloudflare Tunnel 對外開放
+## 4. 對外開放給遠端 Bot
 
-服務只監聽 `127.0.0.1`，外網一律經過 Cloudflare Tunnel 進來，不需要開路由器的 port。
+伺服器只提供 HTTP，不綁定任何特定的對外方式。預設只監聽 `127.0.0.1`，Docker 也只把 port 發佈到主機的 `127.0.0.1`。要讓遠端 Bot 連線，用任何能轉發到 `http://127.0.0.1:3000` 的 HTTPS 反向代理或 tunnel 都可以（例如 Cloudflare Tunnel、Tailscale Funnel、nginx、Caddy）。
 
-```bash
-brew install cloudflared
-cloudflared tunnel login
-cloudflared tunnel create apple-mail-mcp
-cloudflared tunnel route dns apple-mail-mcp mail-mcp.example.com
-```
+- 對外一律使用 HTTPS，不要直接暴露明文 HTTP
+- 認證由伺服器的 Bearer token 處理，不需要在代理層另外加認證
+- 代理或 tunnel 可以轉發整個站台，也可以只轉發 `/mcp`
 
-`~/.cloudflared/config.yml`：
-
-```yaml
-tunnel: apple-mail-mcp
-credentials-file: /Users/<you>/.cloudflared/<tunnel-id>.json
-ingress:
-  - hostname: mail-mcp.example.com
-    service: http://127.0.0.1:3000
-  - service: http_status:404
-```
-
-```bash
-cloudflared tunnel run apple-mail-mcp
-```
-
-Bot 連線的網址就是 `https://mail-mcp.example.com/mcp`。
+如果不想透過代理，也可以直接改監聽位址：本機執行時設定 `HOST`，Docker 則調整 `compose.yaml` 的 `ports`（同時把容器內的 `HOST` 留在 `0.0.0.0`）。沒有 TLS 終止時，仍建議維持只綁 `127.0.0.1`。
 
 ## 5. 設定 Bot
 
-- **URL**：`https://mail-mcp.example.com/mcp`
+- **URL**：`https://<your-host>/mcp`（代理或 tunnel 對外的位址）
 - **傳輸方式**：Streamable HTTP
 - **Header**：`Authorization: Bearer <這個 Bot 的 token>`
 
 伺服器同時支援 2026-07-28 版和 2025 版 MCP 的 client（已用官方 TypeScript SDK v1 和 v2 測試）。
 
-也可以直接把 [`docs/agent-setup.md`](../agent-setup.md) 交給 Agent，讓它照著自己完成設定和連線驗證。這份是英文文件，裡面已經寫好 token 保管、審批規則和疑難排解。
+也可以直接把 [`docs/agent-setup.md`](../agent-setup.md) 交給 Agent，讓它照著自己完成設定和連線驗證。
 
 ## 多個寄件位址（別名、自訂網域）
 

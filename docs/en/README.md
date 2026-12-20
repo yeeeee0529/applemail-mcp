@@ -26,7 +26,7 @@ Message ids look like `<mailbox>:<UIDVALIDITY>:<UID>`. If iCloud re-indexes a ma
 
 - Docker with Compose (deployment), or Bun ≥ 1.4 (development)
 - An iCloud Mail address and an Apple ID app-specific password
-- For remote bots: a Cloudflare account and `cloudflared` (Cloudflare Tunnel)
+- For remote bots: an HTTPS reverse proxy or tunnel that forwards to the local port
 
 ## 1. Create an app-specific password
 
@@ -71,35 +71,19 @@ docker compose logs -f
 
 The container runs as a non-root user on a read-only filesystem with all Linux capabilities dropped, and the port is published on host `127.0.0.1` only.
 
-## 4. Expose it with Cloudflare Tunnel
+## 4. Expose it to remote bots
 
-```bash
-brew install cloudflared
-cloudflared tunnel login
-cloudflared tunnel create apple-mail-mcp
-cloudflared tunnel route dns apple-mail-mcp mail-mcp.example.com
-```
+The server only speaks HTTP and does not prescribe how it is exposed. It listens on `127.0.0.1` by default, and Docker publishes the port on host `127.0.0.1` only. To let remote bots connect, use any HTTPS reverse proxy or tunnel that forwards to `http://127.0.0.1:3000` (for example Cloudflare Tunnel, Tailscale Funnel, nginx or Caddy).
 
-`~/.cloudflared/config.yml`:
+- Always expose it over HTTPS; never expose plain HTTP
+- Authentication is handled by the server's bearer tokens; no extra auth is needed at the proxy
+- The proxy or tunnel can forward the whole host or just `/mcp`
 
-```yaml
-tunnel: apple-mail-mcp
-credentials-file: /Users/<you>/.cloudflared/<tunnel-id>.json
-ingress:
-  - hostname: mail-mcp.example.com
-    service: http://127.0.0.1:3000
-  - service: http_status:404
-```
-
-```bash
-cloudflared tunnel run apple-mail-mcp
-```
-
-Bots connect to `https://mail-mcp.example.com/mcp`.
+If you prefer not to use a proxy, you can change the listen address instead: set `HOST` when running locally, or adjust `ports` in `compose.yaml` for Docker (keeping `HOST` at `0.0.0.0` inside the container). Without TLS termination, keeping it bound to `127.0.0.1` is still recommended.
 
 ## 5. Configure a bot
 
-- **URL**: `https://mail-mcp.example.com/mcp`
+- **URL**: `https://<your-host>/mcp` (the address exposed by your proxy or tunnel)
 - **Transport**: Streamable HTTP
 - **Header**: `Authorization: Bearer <that bot's token>`
 

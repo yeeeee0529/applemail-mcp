@@ -1,6 +1,6 @@
 # apple-mail-mcp — agent notes
 
-MCP server (Streamable HTTP) for iCloud Mail over IMAP/SMTP, deployed with Docker on 127.0.0.1 behind Cloudflare Tunnel.
+MCP server (Streamable HTTP) for iCloud Mail over IMAP/SMTP, deployed with Docker; published on host 127.0.0.1 by default.
 
 ## Tooling
 
