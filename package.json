@@ -1,0 +1,32 @@
+{
+  "name": "apple-mail-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for iCloud Mail over IMAP/SMTP with an app-specific password",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "bun run src/index.ts",
+    "dev": "bun --watch run src/index.ts",
+    "test": "bun test",
+    "typecheck": "bun check",
+    "lint": "biome lint .",
+    "format": "bun fmt src tests",
+    "format:check": "bun fmt --check src tests"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
+    "html-to-text": "^10.0.1",
+    "imapflow": "^2.15.1",
+    "nodemailer": "^10.6.8",
+    "postal-mime": "^4.2.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/sdk": "1",
+    "@types/bun": "^1.5.0",
+    "@types/html-to-text": "^9.0.4",
+    "typescript": "^7.1.2"
+  }
+}

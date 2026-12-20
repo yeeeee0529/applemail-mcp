@@ -1,0 +1,144 @@
+import * as z from "zod/v4";
+
+// 布林環境變數：只接受明確的 true/false 寫法，避免 "0"、"no" 之類的模糊值被誤判
+const booleanFromEnv = (defaultValue: boolean) =>
+  z
+    .enum(["true", "false", "1", "0"])
+    .optional()
+    .transform((value) =>
+      value === undefined ? defaultValue : value === "true" || value === "1",
+    );
+
+// MCP_AUTH_TOKENS 格式：name:token,name2:token2（name 用來辨識是哪個 Bot）
+const authTokensFromEnv = z
+  .string({ error: "MCP_AUTH_TOKENS is required" })
+  .min(1, "MCP_AUTH_TOKENS is required")
+  .transform((raw, ctx) => {
+    const entries: AuthToken[] = [];
+    for (const item of raw.split(",")) {
+      const trimmed = item.trim();
+      if (trimmed === "") continue;
+      const separator = trimmed.indexOf(":");
+      if (separator <= 0) {
+        ctx.addIssue({
+          code: "custom",
+          message: "MCP_AUTH_TOKENS entries must look like name:token",
+        });
+        return z.NEVER;
+      }
+      const name = trimmed.slice(0, separator);
+      const token = trimmed.slice(separator + 1);
+      if (token.length < 32) {
+        ctx.addIssue({
+          code: "custom",
+          message: `MCP_AUTH_TOKENS token for "${name}" must be at least 32 characters`,
+        });
+        return z.NEVER;
+      }
+      entries.push({ name, token });
+    }
+    if (entries.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        message: "MCP_AUTH_TOKENS must contain at least one token",
+      });
+      return z.NEVER;
+    }
+    return entries;
+  });
+
+const timeZone = z
+  .string()
+  .default("Asia/Taipei")
+  .refine((value) => {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: value });
+      return true;
+    } catch {
+      return false;
+    }
+  }, "MAIL_TIMEZONE must be a valid IANA time zone");
+
+const envSchema = z.object({
+  ICLOUD_EMAIL: z.email({
+    error: (issue) =>
+      issue.input === undefined
+        ? "ICLOUD_EMAIL is required"
+        : "ICLOUD_EMAIL must be an email address",
+  }),
+  ICLOUD_APP_PASSWORD: z
+    .string({ error: "ICLOUD_APP_PASSWORD is required" })
+    .min(1, "ICLOUD_APP_PASSWORD is required"),
+  ICLOUD_IMAP_USER: z.string().optional(),
+  MAIL_FROM_NAME: z.string().optional(),
+  MCP_AUTH_TOKENS: authTokensFromEnv,
+  HOST: z.string().default("127.0.0.1"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  MAIL_TIMEZONE: timeZone,
+  ALLOW_SEND: booleanFromEnv(false),
+  SAVE_SENT_COPY: booleanFromEnv(false),
+  MAX_BODY_CHARS: z.coerce.number().int().min(500).default(20_000),
+  ATTACHMENT_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .min(1024)
+    .default(10 * 1024 * 1024),
+  IMAP_HOST: z.string().default("imap.mail.me.com"),
+  IMAP_PORT: z.coerce.number().int().default(993),
+  SMTP_HOST: z.string().default("smtp.mail.me.com"),
+  SMTP_PORT: z.coerce.number().int().default(587),
+});
+
+export interface AuthToken {
+  name: string;
+  token: string;
+}
+
+export interface AppConfig {
+  account: {
+    email: string;
+    password: string;
+    imapUser: string;
+    fromName: string | undefined;
+  };
+  imap: { host: string; port: number };
+  smtp: { host: string; port: number };
+  server: { host: string; port: number };
+  authTokens: AuthToken[];
+  timeZone: string;
+  allowSend: boolean;
+  saveSentCopy: boolean;
+  maxBodyChars: number;
+  attachmentMaxBytes: number;
+}
+
+export function loadConfig(
+  env: Record<string, string | undefined> = process.env,
+): AppConfig {
+  const parsed = envSchema.safeParse(env);
+  if (!parsed.success) {
+    // 只列出欄位與原因，絕不印出實際值（可能含密碼或 token）
+    const details = parsed.error.issues
+      .map((issue) => `  - ${issue.path.join(".") || "env"}: ${issue.message}`)
+      .join("\n");
+    throw new Error(`Invalid configuration:\n${details}`);
+  }
+  const e = parsed.data;
+  return {
+    account: {
+      email: e.ICLOUD_EMAIL,
+      password: e.ICLOUD_APP_PASSWORD,
+      imapUser: e.ICLOUD_IMAP_USER ?? e.ICLOUD_EMAIL,
+      fromName: e.MAIL_FROM_NAME,
+    },
+    imap: { host: e.IMAP_HOST, port: e.IMAP_PORT },
+    smtp: { host: e.SMTP_HOST, port: e.SMTP_PORT },
+    server: { host: e.HOST, port: e.PORT },
+    authTokens: e.MCP_AUTH_TOKENS,
+    timeZone: e.MAIL_TIMEZONE,
+    allowSend: e.ALLOW_SEND,
+    saveSentCopy: e.SAVE_SENT_COPY,
+    maxBodyChars: e.MAX_BODY_CHARS,
+    attachmentMaxBytes: e.ATTACHMENT_MAX_BYTES,
+  };
+}

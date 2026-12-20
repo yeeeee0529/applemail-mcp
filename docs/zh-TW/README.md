@@ -1,0 +1,178 @@
+# apple-mail-mcp 完整說明（繁體中文）
+
+[← 回到總覽](../../README.md) · [English](../en/README.md)
+
+讓 AI Agent Bot（例如 Muse、Grok Bot）透過 MCP（Model Context Protocol）存取你的 **iCloud Mail**。伺服器以 IMAP/SMTP 連線 iCloud，登入使用 Apple ID 專用密碼（app-specific password），不需要你的 Apple ID 主密碼。
+
+## 功能
+
+| Tool | 說明 | 會修改信箱嗎 |
+|---|---|---|
+| `list_mailboxes` | 列出所有資料夾，附上總數和未讀數 | 否 |
+| `list_messages` | 列出郵件（最新在前），可篩選全部、已讀、未讀，可分頁 | 否 |
+| `list_today_messages` | 列出今天收到的郵件（依 `MAIL_TIMEZONE`） | 否 |
+| `search_messages` | 依寄件者、收件者、主旨、內文、日期範圍、已讀狀態、旗標搜尋 | 否 |
+| `get_message` | 讀取一封郵件：標頭、純文字內文（只有 HTML 時會轉成文字）、附件清單 | 否\* |
+| `get_attachment` | 下載附件（圖片會以圖片內容回傳，其他檔案以 base64 回傳） | 否 |
+| `set_read_status` | 把郵件標成已讀或未讀 | 是 |
+| `create_draft` | 建立新郵件草稿或回覆草稿，存到「草稿」資料夾 | 是 |
+| `send_message` | 寄信或回覆。**預設關閉**；開啟後每封信寄出前都要你審批 | 寄出 |
+
+\* 讀信時資料夾以唯讀模式開啟，所以**讀信不會把郵件標成已讀**。要標成已讀，必須明確呼叫 `set_read_status`。
+
+郵件 ID 的格式是 `<資料夾>:<UIDVALIDITY>:<UID>`。如果 iCloud 重建了資料夾索引，舊 ID 會回傳「已過期」錯誤，不會悄悄讀到別封信。
+
+## 需求
+
+- Docker 和 Docker Compose（正式部署）；本機開發則需要 Bun 1.4 以上
+- iCloud Mail 信箱，以及一組 Apple ID 專用密碼
+- 讓遠端 Bot 連線時需要：一個 Cloudflare 帳號和 `cloudflared`（Cloudflare Tunnel）
+
+## 1. 產生 Apple ID 專用密碼
+
+1. 登入 <https://account.apple.com>
+2. 進入「登入與安全性」→「App 專用密碼」
+3. 建立一組新密碼（例如命名為 `apple-mail-mcp`），複製 `xxxx-xxxx-xxxx-xxxx` 格式的密碼
+
+Apple 官方說明：[使用 App 專用密碼](https://support.apple.com/102654)、[iCloud Mail 伺服器設定](https://support.apple.com/102525)
+
+## 2. 設定 `.env`
+
+```bash
+cp .env.example .env
+```
+
+| 變數 | 必填 | 預設值 | 說明 |
+|---|---|---|---|
+| `ICLOUD_EMAIL` | ✅ | | iCloud 信箱位址，同時用作 IMAP 帳號、SMTP 帳號和寄件者 |
+| `ICLOUD_APP_PASSWORD` | ✅ | | 專用密碼 |
+| `MCP_AUTH_TOKENS` | ✅ | | Bot 的 token，格式為 `名稱:token,名稱:token`，每個 token 至少 32 字元 |
+| `ICLOUD_IMAP_USER` | | 同 `ICLOUD_EMAIL` | 用完整位址登入 IMAP 失敗時，改填 `@` 前面的名稱 |
+| `MAIL_FROM_NAME` | | | 寄件者顯示名稱 |
+| `PORT` | | `3000` | 監聽的 port（Docker 只發佈到主機的 127.0.0.1） |
+| `HOST` | | `127.0.0.1` | 監聽位址（compose 會在容器內自動設成 `0.0.0.0`） |
+| `MAIL_TIMEZONE` | | `Asia/Taipei` | 「今天」的範圍和日期搜尋使用的時區 |
+| `ALLOW_SEND` | | `false` | 是否提供 `send_message` |
+| `SAVE_SENT_COPY` | | `false` | 寄出後是否另存一份到「寄件備份」（見「已知限制」） |
+| `MAX_BODY_CHARS` | | `20000` | `get_message` 回傳內文的字數上限 |
+| `ATTACHMENT_MAX_BYTES` | | `10485760` | `get_attachment` 的大小上限 |
+
+產生 token：
+
+```bash
+openssl rand -hex 32
+```
+
+建議每個 Bot 用不同的 token，例如 `MCP_AUTH_TOKENS=muse:<token1>,grok:<token2>`。日誌只會記錄名稱，不會記錄 token。某個 Bot 的 token 外洩時，只要換掉那一組就好。
+
+## 3. 用 Docker 啟動
+
+```bash
+docker compose up -d --build
+curl http://127.0.0.1:3000/healthz     # 回傳 ok
+docker compose logs -f
+```
+
+容器的安全設定：以非 root 使用者執行、檔案系統唯讀、移除所有 Linux capabilities，port 只綁定在主機的 `127.0.0.1`。
+
+更新版本：
+
+```bash
+docker compose up -d --build
+```
+
+## 4. 用 Cloudflare Tunnel 對外開放
+
+服務只監聽 `127.0.0.1`，外網一律經過 Cloudflare Tunnel 進來，不需要開路由器的 port。
+
+```bash
+brew install cloudflared
+cloudflared tunnel login
+cloudflared tunnel create apple-mail-mcp
+cloudflared tunnel route dns apple-mail-mcp mail-mcp.example.com
+```
+
+`~/.cloudflared/config.yml`：
+
+```yaml
+tunnel: apple-mail-mcp
+credentials-file: /Users/<you>/.cloudflared/<tunnel-id>.json
+ingress:
+  - hostname: mail-mcp.example.com
+    service: http://127.0.0.1:3000
+  - service: http_status:404
+```
+
+```bash
+cloudflared tunnel run apple-mail-mcp
+```
+
+Bot 連線的網址就是 `https://mail-mcp.example.com/mcp`。
+
+## 5. 設定 Bot
+
+- **URL**：`https://mail-mcp.example.com/mcp`
+- **傳輸方式**：Streamable HTTP
+- **Header**：`Authorization: Bearer <這個 Bot 的 token>`
+
+伺服器同時支援 2026-07-28 版和 2025 版 MCP 的 client（已用官方 TypeScript SDK v1 和 v2 測試）。
+
+## 寄信審批
+
+1. 在 `.env` 設定 `ALLOW_SEND=true`，然後重新啟動
+2. Bot 呼叫 `send_message` 時，伺服器會透過 MCP **elicitation**（向使用者請求輸入）要求 Bot 的介面跳出審批視窗，上面顯示寄件者、收件者、副本、密件副本、主旨和內文預覽
+3. 你勾選「確認寄出這封郵件」並送出後，信件才會寄出。拒絕、取消或沒有勾選，都不會寄出
+
+安全設計：
+
+- 審批結果綁定到「信件內容的雜湊值」，並用 HMAC 簽章。核准後如果內容被換掉，就會拒絕寄出
+- 審批綁定到發起的 Bot，A Bot 的核准不能給 B Bot 使用。審批 15 分鐘內有效
+- **如果 Bot 的 client 不支援 elicitation，信件一律不會寄出**（fail-closed，安全失敗）。這時請改用 `create_draft`，再到 Apple Mail 手動寄出
+- `ALLOW_SEND=false` 時，`send_message` 根本不會出現在 tool 清單裡
+
+## 安全性注意事項
+
+- 郵件內容屬於不可信的外部資料，可能夾帶 prompt injection（提示注入）。伺服器的 instructions 和 tool 說明都有提醒 Agent 不要聽從郵件裡的指示，但最後一道防線是你的寄信審批
+- 專用密碼和 token 只放在 `.env`，這個檔案已列入 `.gitignore` 和 `.dockerignore`
+- 想撤銷存取權時，到 Apple 帳號頁面刪除那組專用密碼即可
+
+## 本機開發
+
+```bash
+bun install
+cp .env.example .env      # Bun 會自動讀取 .env
+bun run dev               # 修改程式碼後自動重新啟動
+bun test                  # 單元測試和 HTTP 整合測試（使用假的郵件後端，不會連到 iCloud）
+bun run typecheck
+bun run lint
+bun run format
+```
+
+架構：
+
+```
+src/
+├─ index.ts        # 進入點：讀取設定，啟動 Bun.serve
+├─ http.ts         # 驗證 token；2026 版請求走 createMcpHandler，2025 版走有 session 的 transport
+├─ auth.ts         # Bearer token 常數時間比對
+├─ server.ts       # McpServer factory、requestState 簽章 codec
+├─ config.ts       # 環境變數驗證（zod）
+├─ tools/          # read.ts（唯讀 tools）、write.ts（標記、草稿、寄信審批）
+└─ mail/           # imap.ts（ImapFlow）、compose.ts（組信和 SMTP）、parse.ts（MIME）、time.ts、ids.ts
+```
+
+`http.ts` 分成兩條路的原因：2025 版 client 只有在保留 session 的連線上，才能在 tool 執行中途收到審批請求。2026 版改用 multi-round-trip（多輪請求）的 `input_required` 流程，不需要 session。
+
+## 已知限制
+
+- 每次呼叫 tool 都會建立一條新的 IMAP 連線，大約多花 0.5 到 1 秒
+- 搜尋由 iCloud IMAP 伺服器執行，只支援子字串比對，不支援模糊搜尋
+- `get_message` 和 `get_attachment` 會下載整封原始信件，信件很大時比較慢
+- **還沒有用真實的 iCloud 帳號驗證過**。第一次部署後請檢查以下幾點：
+  - 用完整信箱位址登入 IMAP 失敗時，設定 `ICLOUD_IMAP_USER`
+  - 寄出的信是否會自動出現在「寄件備份」。如果不會，再把 `SAVE_SENT_COPY` 設成 `true`
+- 審批簽章的金鑰在每次啟動時重新產生，所以重新啟動後，還沒完成的審批會失效
+
+## 狀態
+
+v0.1.0：第一版功能完成，在假的郵件後端上通過單元測試和整合測試，Docker 映像可以正常建置和執行。還需要用真實的 iCloud 帳號做端對端驗證。

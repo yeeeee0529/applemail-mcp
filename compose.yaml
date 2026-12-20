@@ -1,0 +1,20 @@
+services:
+  apple-mail-mcp:
+    build: .
+    image: apple-mail-mcp:local
+    container_name: apple-mail-mcp
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # 容器內必須監聽所有介面，對外則只發佈到主機的 127.0.0.1
+      HOST: 0.0.0.0
+      PORT: ${PORT:-3000}
+    ports:
+      - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
