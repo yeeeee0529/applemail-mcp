@@ -10,6 +10,8 @@ An MCP server for **iCloud Mail**: it lets AI agent bots read, search, mark, dra
 
 `list_mailboxes` · `list_messages` · `list_today_messages` · `search_messages` · `get_message` · `get_attachment` · `set_read_status` · `create_draft` · `send_message` (opt-in, every send needs approval)
 
+Drafts and sent mail can use any allowlisted alias or custom-domain address of the account (`MAIL_FROM`, `MAIL_FROM_ADDRESSES`); replies use the address the original was sent to.
+
 ## Requirements
 
 - Docker (with Compose), or Bun ≥ 1.4 for local development

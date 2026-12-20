@@ -21,6 +21,7 @@ export function testConfig(overrides: Record<string, string> = {}): AppConfig {
     ICLOUD_EMAIL: "me@icloud.com",
     ICLOUD_APP_PASSWORD: "abcd-efgh-ijkl-mnop",
     MCP_AUTH_TOKENS: `muse:${TEST_TOKEN},grok:${OTHER_TOKEN}`,
+    MAIL_FROM_ADDRESSES: "me@mydomain.com,work@mydomain.com",
     ALLOW_SEND: "true",
     ...overrides,
   });
@@ -115,6 +116,8 @@ export class FakeBackend implements MailBackend {
       references: ["<root@example.com>"],
       subject: "Hello",
       replyTo: [{ name: "Alice", address: "alice@example.com" }],
+      // 原信寄到自訂網域別名（大小寫不同，用來測試不分大小寫比對）
+      recipients: [{ address: "Me@MyDomain.com" }],
     };
   }
 

@@ -16,7 +16,9 @@ import {
 import { formatInZone, parseDateInput, todayRange } from "../src/mail/time.ts";
 import { MailError } from "../src/mail/types.ts";
 import { parseAddressList } from "../src/tools/shared.ts";
-import { mailDigest } from "../src/tools/write.ts";
+import { mailDigest, resolveSender } from "../src/tools/write.ts";
+
+const ME = { address: "me@icloud.com" };
 
 describe("message ids", () => {
   test("round-trips mailbox names containing colons", () => {
@@ -186,12 +188,13 @@ describe("MIME parsing", () => {
 describe("compose", () => {
   test("reply fills recipients, subject and threading headers", () => {
     const mail = applyReplyContext(
-      { to: [], cc: [], bcc: [], subject: "", text: "ok" },
+      { from: ME, to: [], cc: [], bcc: [], subject: "", text: "ok" },
       {
         messageId: "<orig@example.com>",
         references: ["<root@example.com>"],
         subject: "Hello",
         replyTo: [{ address: "alice@example.com" }],
+        recipients: [],
       },
     );
     expect(mail.to).toEqual([{ address: "alice@example.com" }]);
@@ -205,26 +208,27 @@ describe("compose", () => {
 
   test("does not double the Re: prefix", () => {
     const mail = applyReplyContext(
-      { to: [], cc: [], bcc: [], subject: "", text: "ok" },
-      { references: [], subject: "RE: Hello", replyTo: [] },
+      { from: ME, to: [], cc: [], bcc: [], subject: "", text: "ok" },
+      { references: [], subject: "RE: Hello", replyTo: [], recipients: [] },
     );
     expect(mail.subject).toBe("RE: Hello");
   });
 
   test("Bcc is kept only when asked and always in the envelope", async () => {
     const mail = {
+      from: { name: "Me", address: "me@mydomain.com" },
       to: [{ address: "a@example.com" }],
       cc: [],
       bcc: [{ address: "b@example.com" }],
       subject: "s",
       text: "t",
     };
-    const sent = await composeMessage({ address: "me@icloud.com" }, mail, {
-      keepBcc: false,
-    });
+    const sent = await composeMessage(mail, { keepBcc: false });
+    expect(sent.raw.toString()).toContain("From: Me <me@mydomain.com>");
+    expect(sent.envelopeFrom).toBe("me@mydomain.com");
     expect(sent.raw.toString()).not.toContain("b@example.com");
     expect(sent.recipients).toEqual(["a@example.com", "b@example.com"]);
-    const draft = await composeMessage({ address: "me@icloud.com" }, mail, {
+    const draft = await composeMessage(mail, {
       keepBcc: true,
       messageId: sent.messageId,
     });
@@ -234,6 +238,7 @@ describe("compose", () => {
 
   test("approval digest changes when content changes", () => {
     const base = {
+      from: ME,
       to: [{ address: "a@example.com" }],
       cc: [],
       bcc: [],
@@ -249,6 +254,69 @@ describe("compose", () => {
       mailDigest({ ...base, bcc: [{ address: "x@example.com" }] }, undefined),
     ).not.toBe(digest);
     expect(mailDigest(base, "INBOX:1:1")).not.toBe(digest);
+    expect(
+      mailDigest({ ...base, from: { address: "me@mydomain.com" } }, undefined),
+    ).not.toBe(digest);
+  });
+
+  describe("sender selection", () => {
+    const config = loadConfig({
+      ICLOUD_EMAIL: "me@icloud.com",
+      ICLOUD_APP_PASSWORD: "x",
+      MCP_AUTH_TOKENS: `muse:${"a".repeat(32)}`,
+      MAIL_FROM: "hello@mydomain.com",
+      MAIL_FROM_ADDRESSES: "Work@MyDomain.com, me@icloud.com",
+      MAIL_FROM_NAME: "Minkai",
+    });
+    const reply = (addresses: string[]) => ({
+      references: [],
+      subject: "s",
+      replyTo: [],
+      recipients: addresses.map((address) => ({ address })),
+    });
+
+    test("defaults to MAIL_FROM with the display name", () => {
+      expect(resolveSender(config, undefined, undefined)).toEqual({
+        name: "Minkai",
+        address: "hello@mydomain.com",
+      });
+    });
+
+    test("accepts an allowed address case-insensitively", () => {
+      expect(resolveSender(config, "work@mydomain.com", undefined)).toEqual({
+        name: "Minkai",
+        address: "Work@MyDomain.com",
+      });
+      expect(
+        resolveSender(config, "Team <work@mydomain.com>", undefined),
+      ).toEqual({ name: "Team", address: "Work@MyDomain.com" });
+    });
+
+    test("rejects addresses outside the allowlist", () => {
+      expect(() =>
+        resolveSender(config, "ceo@mydomain.com", undefined),
+      ).toThrow(MailError);
+      expect(() =>
+        resolveSender(config, "a@x.com, me@icloud.com", undefined),
+      ).toThrow(MailError);
+    });
+
+    test("replies from the alias the original was sent to", () => {
+      expect(
+        resolveSender(
+          config,
+          undefined,
+          reply(["friend@example.com", "work@mydomain.com"]),
+        ).address,
+      ).toBe("Work@MyDomain.com");
+      expect(
+        resolveSender(config, undefined, reply(["list@example.com"])).address,
+      ).toBe("hello@mydomain.com");
+      expect(
+        resolveSender(config, "me@icloud.com", reply(["work@mydomain.com"]))
+          .address,
+      ).toBe("me@icloud.com");
+    });
   });
 
   test("parses address lists", () => {
@@ -275,6 +343,25 @@ describe("config and auth", () => {
     expect(config.allowSend).toBe(false);
     expect(config.timeZone).toBe("Asia/Taipei");
     expect(config.account.imapUser).toBe("me@icloud.com");
+    expect(config.senders).toEqual({
+      defaultAddress: "me@icloud.com",
+      allowed: ["me@icloud.com"],
+    });
+  });
+
+  test("builds the sender allowlist with MAIL_FROM first and no duplicates", () => {
+    const config = loadConfig({
+      ...base,
+      MAIL_FROM: "hello@mydomain.com",
+      MAIL_FROM_ADDRESSES: "work@mydomain.com, HELLO@mydomain.com,,",
+    });
+    expect(config.senders).toEqual({
+      defaultAddress: "hello@mydomain.com",
+      allowed: ["hello@mydomain.com", "work@mydomain.com"],
+    });
+    expect(() =>
+      loadConfig({ ...base, MAIL_FROM_ADDRESSES: "ok@x.com,not-an-email" }),
+    ).toThrow("MAIL_FROM_ADDRESSES");
   });
 
   test("reports problems without leaking secret values", () => {

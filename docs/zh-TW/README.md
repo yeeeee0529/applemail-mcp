@@ -44,10 +44,12 @@ cp .env.example .env
 
 | 變數 | 必填 | 預設值 | 說明 |
 |---|---|---|---|
-| `ICLOUD_EMAIL` | ✅ | | iCloud 信箱位址，同時用作 IMAP 帳號、SMTP 帳號和寄件者 |
+| `ICLOUD_EMAIL` | ✅ | | iCloud **主位址**（`@icloud.com`），用來登入 IMAP 和 SMTP。自訂網域位址不能拿來登入 |
 | `ICLOUD_APP_PASSWORD` | ✅ | | 專用密碼 |
 | `MCP_AUTH_TOKENS` | ✅ | | Bot 的 token，格式為 `名稱:token,名稱:token`，每個 token 至少 32 字元 |
 | `ICLOUD_IMAP_USER` | | 同 `ICLOUD_EMAIL` | 用完整位址登入 IMAP 失敗時，改填 `@` 前面的名稱 |
+| `MAIL_FROM` | | 同 `ICLOUD_EMAIL` | 預設寄件者，可以填別名或自訂網域位址 |
+| `MAIL_FROM_ADDRESSES` | | | 其他允許當寄件者的位址，用逗號分隔（`MAIL_FROM` 一定允許） |
 | `MAIL_FROM_NAME` | | | 寄件者顯示名稱 |
 | `PORT` | | `3000` | 監聽的 port（Docker 只發佈到主機的 127.0.0.1） |
 | `HOST` | | `127.0.0.1` | 監聽位址（compose 會在容器內自動設成 `0.0.0.0`） |
@@ -117,6 +119,22 @@ Bot 連線的網址就是 `https://mail-mcp.example.com/mcp`。
 
 伺服器同時支援 2026-07-28 版和 2025 版 MCP 的 client（已用官方 TypeScript SDK v1 和 v2 測試）。
 
+## 多個寄件位址（別名、自訂網域）
+
+同一個 iCloud 帳號底下的所有位址，收到的信都在同一個信箱，讀信不需要額外設定。寄信時：
+
+```env
+ICLOUD_EMAIL=name@icloud.com                     # 只用來登入
+MAIL_FROM=me@yourdomain.com                      # 預設寄件者
+MAIL_FROM_ADDRESSES=name@icloud.com,work@yourdomain.com
+```
+
+- `create_draft` 和 `send_message` 可以用 `from` 參數指定寄件位址，但只能選白名單（`MAIL_FROM` 加上 `MAIL_FROM_ADDRESSES`）裡的位址，其他位址一律拒絕。可用的位址會列在 tool 說明裡
+- 回覆時如果沒有指定 `from`，會自動用「原信寄達的那個位址」回覆，跟 Apple Mail 的行為一樣。原信的收件者和副本裡都沒有白名單位址時，就用 `MAIL_FROM`
+- 審批視窗會顯示寄件者，而且寄件者也算進審批雜湊，核准後不能被換掉
+- 自訂網域請先在 iCloud+ 設定好 DNS 紀錄（MX、SPF、DKIM），否則對方可能把信判成垃圾郵件
+- Hide My Email（隱藏我的電子郵件）的轉寄位址不建議放進白名單
+
 ## 寄信審批
 
 1. 在 `.env` 設定 `ALLOW_SEND=true`，然後重新啟動
@@ -170,6 +188,7 @@ src/
 - `get_message` 和 `get_attachment` 會下載整封原始信件，信件很大時比較慢
 - **還沒有用真實的 iCloud 帳號驗證過**。第一次部署後請檢查以下幾點：
   - 用完整信箱位址登入 IMAP 失敗時，設定 `ICLOUD_IMAP_USER`
+  - 用別名或自訂網域寄信時，iCloud SMTP 是否接受這個寄件者
   - 寄出的信是否會自動出現在「寄件備份」。如果不會，再把 `SAVE_SENT_COPY` 設成 `true`
 - 審批簽章的金鑰在每次啟動時重新產生，所以重新啟動後，還沒完成的審批會失效
 

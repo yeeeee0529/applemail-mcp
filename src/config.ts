@@ -47,6 +47,27 @@ const authTokensFromEnv = z
     return entries;
   });
 
+// MAIL_FROM_ADDRESSES 格式：a@example.com,b@example.com
+const emailListFromEnv = z
+  .string()
+  .optional()
+  .transform((raw, ctx) => {
+    const list = (raw ?? "")
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item !== "");
+    for (const item of list) {
+      if (!z.email().safeParse(item).success) {
+        ctx.addIssue({
+          code: "custom",
+          message: `MAIL_FROM_ADDRESSES contains an invalid address: ${item}`,
+        });
+        return z.NEVER;
+      }
+    }
+    return list;
+  });
+
 const timeZone = z
   .string()
   .default("Asia/Taipei")
@@ -70,6 +91,8 @@ const envSchema = z.object({
     .string({ error: "ICLOUD_APP_PASSWORD is required" })
     .min(1, "ICLOUD_APP_PASSWORD is required"),
   ICLOUD_IMAP_USER: z.string().optional(),
+  MAIL_FROM: z.email("MAIL_FROM must be an email address").optional(),
+  MAIL_FROM_ADDRESSES: emailListFromEnv,
   MAIL_FROM_NAME: z.string().optional(),
   MCP_AUTH_TOKENS: authTokensFromEnv,
   HOST: z.string().default("127.0.0.1"),
@@ -101,6 +124,11 @@ export interface AppConfig {
     imapUser: string;
     fromName: string | undefined;
   };
+  // 寄件者：登入帳號之外，允許以這些位址（別名、自訂網域）寄信
+  senders: {
+    defaultAddress: string;
+    allowed: string[];
+  };
   imap: { host: string; port: number };
   smtp: { host: string; port: number };
   server: { host: string; port: number };
@@ -124,6 +152,14 @@ export function loadConfig(
     throw new Error(`Invalid configuration:\n${details}`);
   }
   const e = parsed.data;
+  const defaultAddress = e.MAIL_FROM ?? e.ICLOUD_EMAIL;
+  // 預設寄件者一定在白名單內；比對不分大小寫並去除重複
+  const allowed: string[] = [];
+  for (const address of [defaultAddress, ...e.MAIL_FROM_ADDRESSES]) {
+    if (!allowed.some((item) => item.toLowerCase() === address.toLowerCase())) {
+      allowed.push(address);
+    }
+  }
   return {
     account: {
       email: e.ICLOUD_EMAIL,
@@ -131,6 +167,7 @@ export function loadConfig(
       imapUser: e.ICLOUD_IMAP_USER ?? e.ICLOUD_EMAIL,
       fromName: e.MAIL_FROM_NAME,
     },
+    senders: { defaultAddress, allowed },
     imap: { host: e.IMAP_HOST, port: e.IMAP_PORT },
     smtp: { host: e.SMTP_HOST, port: e.SMTP_PORT },
     server: { host: e.HOST, port: e.PORT },

@@ -185,8 +185,13 @@ for (const era of ["modern", "legacy"] as const) {
       expect(prompts[0]).toContain("Quarterly report");
       expect(prompts[0]).toContain("bob@example.com");
       expect(h.sender.sent.length).toBe(before + 1);
-      const raw = h.sender.sent.at(-1)?.raw.toString("utf8") ?? "";
+      const sent = h.sender.sent.at(-1);
+      const raw = sent?.raw.toString("utf8") ?? "";
       expect(raw).toContain("In-Reply-To: <orig@example.com>");
+      // 回覆時自動改用原信寄達的自訂網域別名
+      expect(raw).toContain("From: me@mydomain.com");
+      expect(sent?.envelopeFrom).toBe("me@mydomain.com");
+      expect(prompts[0]).toContain("寄件者：me@mydomain.com");
       expect(h.backend.answered).toContain(INBOX_MESSAGE_ID);
       await client.close();
     });
@@ -223,6 +228,40 @@ for (const era of ["modern", "legacy"] as const) {
       await client.close();
     });
 
+    test("send_message uses an explicitly chosen allowed sender", async () => {
+      const prompts: string[] = [];
+      const client = await connectV2(h.url, era, {
+        answer: { action: "accept", content: { confirm: true } },
+        prompts,
+      });
+      const result = await client.callTool({
+        name: "send_message",
+        arguments: { ...sendArgs, from: "work@mydomain.com" },
+      });
+      expect(JSON.parse(textOf(result)).from.address).toBe("work@mydomain.com");
+      expect(prompts[0]).toContain("寄件者：work@mydomain.com");
+      expect(h.sender.sent.at(-1)?.envelopeFrom).toBe("work@mydomain.com");
+      await client.close();
+    });
+
+    test("send_message rejects a sender outside the allowlist before asking", async () => {
+      const prompts: string[] = [];
+      const client = await connectV2(h.url, era, {
+        answer: { action: "accept", content: { confirm: true } },
+        prompts,
+      });
+      const before = h.sender.sent.length;
+      const result = await client.callTool({
+        name: "send_message",
+        arguments: { ...sendArgs, from: "ceo@mydomain.com" },
+      });
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain("not allowed");
+      expect(prompts).toHaveLength(0);
+      expect(h.sender.sent.length).toBe(before);
+      await client.close();
+    });
+
     test("create_draft saves to Drafts without sending", async () => {
       const client = await connectV2(h.url, era);
       const before = h.sender.sent.length;
@@ -235,6 +274,7 @@ for (const era of ["modern", "legacy"] as const) {
       expect(draft?.specialUse).toBe("\\Drafts");
       expect(draft?.flags).toContain("\\Draft");
       expect(draft?.raw).toContain("Bcc: hidden@example.com");
+      expect(draft?.raw).toContain("From: me@icloud.com");
       expect(h.sender.sent.length).toBe(before);
       await client.close();
     });

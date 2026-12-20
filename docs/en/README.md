@@ -44,10 +44,12 @@ cp .env.example .env
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `ICLOUD_EMAIL` | ✅ | | iCloud address, used as IMAP login, SMTP login and From |
+| `ICLOUD_EMAIL` | ✅ | | **Primary** iCloud address (`@icloud.com`), used to sign in to IMAP and SMTP. Custom-domain addresses cannot sign in |
 | `ICLOUD_APP_PASSWORD` | ✅ | | App-specific password |
 | `MCP_AUTH_TOKENS` | ✅ | | Bot tokens as `name:token,name:token`, each token ≥ 32 characters |
 | `ICLOUD_IMAP_USER` | | `ICLOUD_EMAIL` | Set to the part before `@` if IMAP login with the full address fails |
+| `MAIL_FROM` | | `ICLOUD_EMAIL` | Default sender; may be an alias or custom-domain address |
+| `MAIL_FROM_ADDRESSES` | | | Other allowed sender addresses, comma-separated (`MAIL_FROM` is always allowed) |
 | `MAIL_FROM_NAME` | | | Display name for outgoing mail |
 | `PORT` | | `3000` | Listen port (Docker publishes it on host 127.0.0.1 only) |
 | `HOST` | | `127.0.0.1` | Listen address (compose sets `0.0.0.0` inside the container) |
@@ -103,6 +105,22 @@ Bots connect to `https://mail-mcp.example.com/mcp`.
 
 Both 2026-07-28 and 2025-era MCP clients are supported (tested with the official TypeScript SDK v1 and v2).
 
+## Multiple sender addresses (aliases, custom domains)
+
+Mail to every address of the same iCloud account lands in one mailbox, so reading needs no extra setup. For sending:
+
+```env
+ICLOUD_EMAIL=name@icloud.com                     # sign-in only
+MAIL_FROM=me@yourdomain.com                      # default sender
+MAIL_FROM_ADDRESSES=name@icloud.com,work@yourdomain.com
+```
+
+- `create_draft` and `send_message` accept a `from` parameter, limited to the allowlist (`MAIL_FROM` plus `MAIL_FROM_ADDRESSES`); anything else is rejected. The allowed addresses are listed in the tool descriptions
+- Replies without `from` use the address the original message was sent to, like Apple Mail does; if none of the original To/Cc addresses is allowed, `MAIL_FROM` is used
+- The approval prompt shows the sender, and the sender is part of the approval digest, so it cannot be swapped after approval
+- Set up the custom domain's DNS records (MX, SPF, DKIM) in iCloud+ first, or recipients may treat the mail as spam
+- Hide My Email relay addresses are not recommended for the allowlist
+
 ## Send approval
 
 1. Set `ALLOW_SEND=true` in `.env` and restart
@@ -156,6 +174,7 @@ src/
 - `get_message` and `get_attachment` download the whole raw message, so very large messages are slower
 - **Not yet verified against a real iCloud account.** After the first deployment, check:
   - If IMAP login with the full address fails, set `ICLOUD_IMAP_USER`
+  - Whether iCloud SMTP accepts your alias or custom-domain address as the sender
   - Whether sent mail appears in "Sent Messages" by itself; if not, set `SAVE_SENT_COPY=true`
 - The approval signing key is regenerated at startup, so pending approvals are invalidated by a restart
 

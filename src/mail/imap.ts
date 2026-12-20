@@ -420,6 +420,10 @@ export class ImapMailBackend implements MailBackend {
           references,
           subject: envelope.subject ?? "",
           replyTo: replyTo.length ? replyTo : toAddresses(envelope.from),
+          recipients: [
+            ...toAddresses(envelope.to),
+            ...toAddresses(envelope.cc),
+          ],
         };
         if (envelope.messageId) context.messageId = envelope.messageId;
         return context;

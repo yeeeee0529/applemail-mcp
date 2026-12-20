@@ -90,6 +90,8 @@ export interface ReplyContext {
   references: string[];
   subject: string;
   replyTo: MailAddress[];
+  // 原信的收件者與副本，用來挑選回覆時的寄件別名
+  recipients: MailAddress[];
 }
 
 export interface MailBackend {
@@ -108,6 +110,7 @@ export interface MailBackend {
 }
 
 export interface OutgoingMail {
+  from: MailAddress;
   to: MailAddress[];
   cc: MailAddress[];
   bcc: MailAddress[];
@@ -120,6 +123,8 @@ export interface OutgoingMail {
 export interface ComposedMessage {
   raw: Buffer;
   messageId: string;
+  // SMTP 信封寄件者（與 From 標頭相同的位址）
+  envelopeFrom: string;
   // SMTP 信封收件者（含 Bcc）
   recipients: string[];
 }

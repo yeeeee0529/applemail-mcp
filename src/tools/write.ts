@@ -7,10 +7,12 @@ import {
 } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import { applyReplyContext, composeMessage } from "../mail/compose.ts";
+import type { AppConfig } from "../config.ts";
 import {
   type MailAddress,
   MailError,
   type OutgoingMail,
+  type ReplyContext,
 } from "../mail/types.ts";
 import {
   addressListInput,
@@ -33,64 +35,102 @@ export const confirmSchema = z.object({
   }),
 });
 
-const composeInput = {
-  to: addressListInput.describe(
-    'Recipients ("user@example.com" or "Name <user@example.com>"). When replying and left empty, defaults to the original sender.',
-  ),
-  cc: addressListInput.describe("Cc recipients"),
-  bcc: addressListInput.describe("Bcc recipients"),
-  subject: z
-    .string()
-    .max(998)
-    .default("")
-    .describe(
-      'Subject. When replying and left empty, defaults to "Re: <original subject>".',
+// tool 說明會列出可用的寄件位址，讓 Agent 知道能選哪些
+function buildComposeSchema(allowedSenders: string[]) {
+  return z.object({
+    from: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        `Sender address. Must be one of: ${allowedSenders.join(", ")}. When omitted: for replies, the address the original message was sent to (if it is one of these); otherwise ${allowedSenders[0]}.`,
+      ),
+    to: addressListInput.describe(
+      'Recipients ("user@example.com" or "Name <user@example.com>"). When replying and left empty, defaults to the original sender.',
     ),
-  body: z.string().max(500_000).describe("Plain-text body"),
-  replyToId: messageIdInput
-    .optional()
-    .describe(
-      "Message id to reply to; sets In-Reply-To and References headers",
-    ),
-};
+    cc: addressListInput.describe("Cc recipients"),
+    bcc: addressListInput.describe("Bcc recipients"),
+    subject: z
+      .string()
+      .max(998)
+      .default("")
+      .describe(
+        'Subject. When replying and left empty, defaults to "Re: <original subject>".',
+      ),
+    body: z.string().max(500_000).describe("Plain-text body"),
+    replyToId: messageIdInput
+      .optional()
+      .describe(
+        "Message id to reply to; sets In-Reply-To and References headers",
+      ),
+  });
+}
 
-const composeSchema = z.object(composeInput);
-type ComposeArgs = z.infer<typeof composeSchema>;
+type ComposeArgs = z.infer<ReturnType<typeof buildComposeSchema>>;
 
 const PREVIEW_CHARS = 1500;
 
-// 將輸入轉成完整的待寄郵件；若為回覆，補上原信的串接標頭
+function findAllowed(config: AppConfig, address: string): string | undefined {
+  const lower = address.toLowerCase();
+  return config.senders.allowed.find((item) => item.toLowerCase() === lower);
+}
+
+// 決定寄件者：明確指定 > 回覆時原信寄達的別名 > 預設寄件者；一律限定在白名單內
+export function resolveSender(
+  config: AppConfig,
+  requested: string | undefined,
+  reply: ReplyContext | undefined,
+): MailAddress {
+  const withName = (address: string, name?: string): MailAddress => {
+    const display = name ?? config.account.fromName;
+    return display ? { name: display, address } : { address };
+  };
+
+  if (requested !== undefined) {
+    const parsed = parseAddressList([requested]);
+    const [first] = parsed;
+    const allowed = first ? findAllowed(config, first.address) : undefined;
+    if (parsed.length !== 1 || !first || !allowed) {
+      throw new MailError(
+        `Sender ${requested} is not allowed; use one of: ${config.senders.allowed.join(", ")}`,
+      );
+    }
+    return withName(allowed, first.name);
+  }
+
+  for (const recipient of reply?.recipients ?? []) {
+    const allowed = findAllowed(config, recipient.address);
+    if (allowed) return withName(allowed);
+  }
+  return withName(config.senders.defaultAddress);
+}
+
+// 將輸入轉成完整的待寄郵件；若為回覆，補上原信的串接標頭並挑選寄件別名
 async function prepareMail(
   deps: ToolDeps,
   args: ComposeArgs,
 ): Promise<OutgoingMail> {
-  let mail: OutgoingMail = {
+  const reply = args.replyToId
+    ? await deps.backend.getReplyContext(args.replyToId)
+    : undefined;
+  const mail: OutgoingMail = {
+    from: resolveSender(deps.config, args.from, reply),
     to: parseAddressList(args.to),
     cc: parseAddressList(args.cc),
     bcc: parseAddressList(args.bcc),
     subject: args.subject,
     text: args.body,
   };
-  if (args.replyToId) {
-    mail = applyReplyContext(
-      mail,
-      await deps.backend.getReplyContext(args.replyToId),
-    );
-  }
-  return mail;
+  return reply ? applyReplyContext(mail, reply) : mail;
 }
 
-function fromAddress(deps: ToolDeps): MailAddress {
-  const { email, fromName } = deps.config.account;
-  return fromName ? { name: fromName, address: email } : { address: email };
-}
-
-// 審批綁定：對「實際要寄出的內容」做雜湊，確保使用者同意的就是最後寄出的那封
+// 審批綁定：對「實際要寄出的內容」（含寄件者）做雜湊，確保使用者同意的就是最後寄出的那封
 export function mailDigest(
   mail: OutgoingMail,
   replyToId: string | undefined,
 ): string {
   const canonical = JSON.stringify([
+    mail.from.address.toLowerCase(),
     mail.to.map((a) => a.address.toLowerCase()),
     mail.cc.map((a) => a.address.toLowerCase()),
     mail.bcc.map((a) => a.address.toLowerCase()),
@@ -101,10 +141,7 @@ export function mailDigest(
   return createHash("sha256").update(canonical).digest("hex");
 }
 
-export function confirmationMessage(
-  from: MailAddress,
-  mail: OutgoingMail,
-): string {
+export function confirmationMessage(mail: OutgoingMail): string {
   const preview =
     mail.text.length > PREVIEW_CHARS
       ? `${mail.text.slice(0, PREVIEW_CHARS)}\n…（以下省略，共 ${mail.text.length} 字）`
@@ -112,7 +149,7 @@ export function confirmationMessage(
   return [
     "AI Agent 要求寄出以下郵件，是否允許？",
     "",
-    `寄件者：${formatAddressForDisplay([from])}`,
+    `寄件者：${formatAddressForDisplay([mail.from])}`,
     `收件者：${formatAddressForDisplay(mail.to)}`,
     `副本：${formatAddressForDisplay(mail.cc)}`,
     `密件副本：${formatAddressForDisplay(mail.bcc)}`,
@@ -125,6 +162,7 @@ export function confirmationMessage(
 
 export function registerWriteTools(server: McpServer, deps: ToolDeps): void {
   const { backend, config } = deps;
+  const composeSchema = buildComposeSchema(config.senders.allowed);
 
   server.registerTool(
     "set_read_status",
@@ -164,9 +202,7 @@ export function registerWriteTools(server: McpServer, deps: ToolDeps): void {
     },
     safeHandler("create_draft", async (args) => {
       const mail = await prepareMail(deps, args);
-      const message = await composeMessage(fromAddress(deps), mail, {
-        keepBcc: true,
-      });
+      const message = await composeMessage(mail, { keepBcc: true });
       const saved = await backend.appendToSpecialMailbox(
         "\\Drafts",
         message.raw,
@@ -176,6 +212,7 @@ export function registerWriteTools(server: McpServer, deps: ToolDeps): void {
         saved: true,
         mailbox: saved.mailbox,
         messageId: message.messageId,
+        from: mail.from,
         to: mail.to,
         subject: mail.subject,
       });
@@ -206,7 +243,6 @@ export function registerWriteTools(server: McpServer, deps: ToolDeps): void {
           "At least one recipient (to, cc or bcc) is required",
         );
       }
-      const from = fromAddress(deps);
       const digest = mailDigest(mail, args.replyToId);
       const response = inputResponse(ctx.mcpReq.inputResponses, CONFIRM_KEY);
 
@@ -215,7 +251,7 @@ export function registerWriteTools(server: McpServer, deps: ToolDeps): void {
         return inputRequired({
           inputRequests: {
             [CONFIRM_KEY]: inputRequired.elicit({
-              message: confirmationMessage(from, mail),
+              message: confirmationMessage(mail),
               requestedSchema: confirmSchema,
             }),
           },
@@ -248,7 +284,7 @@ export function registerWriteTools(server: McpServer, deps: ToolDeps): void {
         });
       }
 
-      const message = await composeMessage(from, mail, { keepBcc: false });
+      const message = await composeMessage(mail, { keepBcc: false });
       const result = await deps.sender.send(message);
       console.log(
         `[send] message sent, ${result.accepted.length} accepted, ${result.rejected.length} rejected`,
@@ -265,7 +301,7 @@ export function registerWriteTools(server: McpServer, deps: ToolDeps): void {
       }
       if (config.saveSentCopy) {
         // 沿用同一個 Message-ID，讓寄件備份與實際寄出的信件一致
-        const copy = await composeMessage(from, mail, {
+        const copy = await composeMessage(mail, {
           keepBcc: true,
           messageId: message.messageId,
         });
@@ -280,6 +316,7 @@ export function registerWriteTools(server: McpServer, deps: ToolDeps): void {
       return jsonResult({
         sent: true,
         messageId: message.messageId,
+        from: mail.from,
         accepted: result.accepted,
         rejected: result.rejected,
         ...(warnings.length > 0 ? { warnings } : {}),

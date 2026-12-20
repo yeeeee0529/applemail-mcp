@@ -17,13 +17,12 @@ function formatAddresses(list: MailAddress[]) {
 
 // 組出 RFC 5322 原始信件；草稿保留 Bcc 標頭（方便使用者在 Mail 看到），寄出時則移除
 export async function composeMessage(
-  from: MailAddress,
   mail: OutgoingMail,
   options: { keepBcc: boolean; messageId?: string },
 ): Promise<ComposedMessage> {
   const composer = new MailComposer({
     messageId: options.messageId,
-    from: formatAddresses([from])[0],
+    from: formatAddresses([mail.from])[0],
     to: formatAddresses(mail.to),
     cc: formatAddresses(mail.cc),
     bcc: formatAddresses(mail.bcc),
@@ -38,7 +37,12 @@ export async function composeMessage(
   const recipients = [...mail.to, ...mail.cc, ...mail.bcc].map(
     (item) => item.address,
   );
-  return { raw, messageId: node.messageId(), recipients };
+  return {
+    raw,
+    messageId: node.messageId(),
+    envelopeFrom: mail.from.address,
+    recipients,
+  };
 }
 
 // 依原信補齊回覆所需的標頭：In-Reply-To、References、「Re:」主旨與預設收件者
@@ -68,7 +72,7 @@ export function applyReplyContext(
 export class SmtpMailSender implements MailSender {
   private readonly transporter;
 
-  constructor(private readonly config: AppConfig) {
+  constructor(config: AppConfig) {
     // iCloud SMTP：587 埠，連線後強制 STARTTLS 升級
     this.transporter = nodemailer.createTransport({
       host: config.smtp.host,
@@ -83,7 +87,7 @@ export class SmtpMailSender implements MailSender {
 
   async send(message: ComposedMessage) {
     const info = await this.transporter.sendMail({
-      envelope: { from: this.config.account.email, to: message.recipients },
+      envelope: { from: message.envelopeFrom, to: message.recipients },
       raw: message.raw,
     });
     return {

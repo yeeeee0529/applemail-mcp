@@ -18,6 +18,7 @@ MCP server (Streamable HTTP) for iCloud Mail over IMAP/SMTP, deployed with Docke
 
 - Reading must never set `\Seen`: open mailboxes read-only for reads.
 - `send_message` is registered only when `ALLOW_SEND=true`, and must never send without an accepted elicitation whose signed `requestState` digest matches the message being sent. Fail closed.
+- The sender of drafts and sent mail must come from `config.senders.allowed` (`resolveSender` in `src/tools/write.ts`), and the sender is part of the approval digest. `ICLOUD_EMAIL` is the sign-in identity only.
 - Message ids are `<mailbox>:<uidValidity>:<uid>`; reject ids whose UIDVALIDITY no longer matches.
 - Never log tokens, passwords or message bodies.
 
