@@ -6,6 +6,8 @@ An MCP server for **iCloud Mail**: it lets AI agent bots read, search, mark, dra
 
 📖 Full documentation / 完整說明：[繁體中文](docs/zh-TW/README.md) · [English](docs/en/README.md)
 
+🤖 Agent setup guide / 給 Agent 的設定指南：[docs/agent-setup.md](docs/agent-setup.md)
+
 ## Tools
 
 `list_mailboxes` · `list_messages` · `list_today_messages` · `search_messages` · `get_message` · `get_attachment` · `set_read_status` · `create_draft` · `send_message` (opt-in, every send needs approval)

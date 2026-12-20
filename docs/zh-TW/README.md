@@ -119,6 +119,8 @@ Bot 連線的網址就是 `https://mail-mcp.example.com/mcp`。
 
 伺服器同時支援 2026-07-28 版和 2025 版 MCP 的 client（已用官方 TypeScript SDK v1 和 v2 測試）。
 
+也可以直接把 [`docs/agent-setup.md`](../agent-setup.md) 交給 Agent，讓它照著自己完成設定和連線驗證。這份是英文文件，裡面已經寫好 token 保管、審批規則和疑難排解。
+
 ## 多個寄件位址（別名、自訂網域）
 
 同一個 iCloud 帳號底下的所有位址，收到的信都在同一個信箱，讀信不需要額外設定。寄信時：

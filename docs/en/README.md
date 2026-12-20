@@ -105,6 +105,8 @@ Bots connect to `https://mail-mcp.example.com/mcp`.
 
 Both 2026-07-28 and 2025-era MCP clients are supported (tested with the official TypeScript SDK v1 and v2).
 
+You can also hand [`docs/agent-setup.md`](../agent-setup.md) to the agent: it walks an AI agent through configuring and verifying the connection, keeping the token safe, the approval rules and troubleshooting.
+
 ## Multiple sender addresses (aliases, custom domains)
 
 Mail to every address of the same iCloud account lands in one mailbox, so reading needs no extra setup. For sending:
