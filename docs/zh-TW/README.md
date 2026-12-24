@@ -51,6 +51,10 @@ cp .env.example .env
 | `MAIL_FROM` | | 同 `ICLOUD_EMAIL` | 預設寄件者，可以填別名或自訂網域位址 |
 | `MAIL_FROM_ADDRESSES` | | | 其他允許當寄件者的位址，用逗號分隔（`MAIL_FROM` 一定允許） |
 | `MAIL_FROM_NAME` | | | 寄件者顯示名稱 |
+| `OAUTH_PUBLIC_URL` | | | 啟用 OAuth 時必填：對外的 HTTPS 網址，結尾是 `/mcp`（見「OAuth 登入」） |
+| `OAUTH_OWNER_PASSWORD` | | | 啟用 OAuth 時必填：授權頁要輸入的密碼，至少 20 字元 |
+| `OAUTH_REDIRECT_URIS` | | | 其他允許的 redirect URI，用逗號分隔，必須完全相同。Claude 和 localhost 一定允許 |
+| `OAUTH_DB_PATH` | | 不保存 | 登入狀態的 SQLite 檔案路徑（compose 會自動設成 `/data/oauth.sqlite`） |
 | `PORT` | | `3000` | 監聽的 port（Docker 只發佈到主機的 127.0.0.1） |
 | `HOST` | | `127.0.0.1` | 監聽位址（compose 會在容器內自動設成 `0.0.0.0`） |
 | `MAIL_TIMEZONE` | | `Asia/Taipei` | 「今天」的範圍和日期搜尋使用的時區 |
@@ -88,8 +92,8 @@ docker compose up -d --build
 伺服器只提供 HTTP，不綁定任何特定的對外方式。預設只監聽 `127.0.0.1`，Docker 也只把 port 發佈到主機的 `127.0.0.1`。要讓遠端 Bot 連線，用任何能轉發到 `http://127.0.0.1:3000` 的 HTTPS 反向代理或 tunnel 都可以（例如 Cloudflare Tunnel、Tailscale Funnel、nginx、Caddy）。
 
 - 對外一律使用 HTTPS，不要直接暴露明文 HTTP
-- 認證由伺服器的 Bearer token 處理，不需要在代理層另外加認證
-- 代理或 tunnel 可以轉發整個站台，也可以只轉發 `/mcp`
+- 認證由伺服器的 Bearer token 或 OAuth 處理，不需要在代理層另外加認證
+- 代理或 tunnel 可以轉發整個站台，也可以只轉發 `/mcp`。啟用 OAuth 時還要轉發 `/oauth/*` 和 `/.well-known/*`，直接轉發整個站台最簡單
 
 如果不想透過代理，也可以直接改監聽位址：本機執行時設定 `HOST`，Docker 則調整 `compose.yaml` 的 `ports`（同時把容器內的 `HOST` 留在 `0.0.0.0`）。沒有 TLS 終止時，仍建議維持只綁 `127.0.0.1`。
 
@@ -102,6 +106,34 @@ docker compose up -d --build
 伺服器同時支援 2026-07-28 版和 2025 版 MCP 的 client（已用官方 TypeScript SDK v1 和 v2 測試）。
 
 也可以直接把 [`docs/agent-setup.md`](../agent-setup.md) 交給 Agent，讓它照著自己完成設定和連線驗證。
+
+## OAuth 登入（Claude 連接器）
+
+有些 client 不能自訂 `Authorization` header，例如 Claude 的自訂連接器。這時可以啟用內建的 OAuth 登入。預設關閉，啟用後原本的 Bearer token 照樣能用。
+
+1. 在 `.env` 設定下面兩項，然後執行 `docker compose up -d --build`
+
+   ```env
+   OAUTH_PUBLIC_URL=https://mail-mcp.example.com/mcp
+   OAUTH_OWNER_PASSWORD=<openssl rand -hex 24 的結果>
+   ```
+
+2. 在 Claude 新增自訂連接器，網址填和 `OAUTH_PUBLIC_URL` 完全相同的位址，OAuth Client ID 和 Secret 留空
+3. 瀏覽器會打開授權頁。確認回傳位址是 `claude.ai`，輸入 `OAUTH_OWNER_PASSWORD`，按「同意」
+
+Claude Code 不需要 header 也能登入：`claude mcp add --transport http apple-mail <網址>`，再執行 `/mcp` 完成授權。
+
+運作方式和安全設計：
+
+- 採用授權碼流程加 PKCE（S256），client 透過 Dynamic Client Registration 自動註冊。註冊本身不給任何權限，一定要輸入擁有者密碼才會發出 token
+- 授權碼只會送回 Claude 的 callback、本機（localhost）或 `OAUTH_REDIRECT_URIS` 列出的網址。授權碼 60 秒內有效，只能用一次
+- access token 有效 1 小時，refresh token 每次使用都會換新，30 天沒用就失效。舊的 refresh token 事後又被拿來用時，會撤銷那次登入
+- 每次登入都是獨立的身分，session 和寄信審批不會互通
+- 資料庫只存授權碼、token 和密碼的雜湊值
+- 密碼連續錯 5 次會鎖住 1 分鐘，之後每錯一次加倍，最長 15 分鐘。鎖定只影響新的登入，已連接的 client 不受影響
+- **全部登出**：更換 `OAUTH_OWNER_PASSWORD` 後重新啟動，所有 OAuth client 都要重新授權
+
+只在自己剛開始連接時才按「同意」。別人傳來的授權連結請拒絕，否則等於把信箱交給對方。
 
 ## 多個寄件位址（別名、自訂網域）
 
@@ -135,7 +167,7 @@ MAIL_FROM_ADDRESSES=name@icloud.com,work@yourdomain.com
 ## 安全性注意事項
 
 - 郵件內容屬於不可信的外部資料，可能夾帶 prompt injection（提示注入）。伺服器的 instructions 和 tool 說明都有提醒 Agent 不要聽從郵件裡的指示，但最後一道防線是你的寄信審批
-- 專用密碼和 token 只放在 `.env`，這個檔案已列入 `.gitignore` 和 `.dockerignore`
+- 專用密碼、token 和 OAuth 擁有者密碼只放在 `.env`，這個檔案已列入 `.gitignore` 和 `.dockerignore`
 - 想撤銷存取權時，到 Apple 帳號頁面刪除那組專用密碼即可
 
 ## 本機開發
@@ -157,6 +189,7 @@ src/
 ├─ index.ts        # 進入點：讀取設定，啟動 Bun.serve
 ├─ http.ts         # 驗證 token；2026 版請求走 createMcpHandler，2025 版走有 session 的 transport
 ├─ auth.ts         # Bearer token 常數時間比對
+├─ oauth/          # 選用的 OAuth 授權伺服器：provider.ts（端點）、store.ts（SQLite）、clients.ts（註冊與 redirect URI）、page.ts（授權頁）、throttle.ts（登入限速）
 ├─ server.ts       # McpServer factory、requestState 簽章 codec
 ├─ config.ts       # 環境變數驗證（zod）
 ├─ tools/          # read.ts（唯讀 tools）、write.ts（標記、草稿、寄信審批）
@@ -174,6 +207,7 @@ src/
   - 用完整信箱位址登入 IMAP 失敗時，設定 `ICLOUD_IMAP_USER`
   - 用別名或自訂網域寄信時，iCloud SMTP 是否接受這個寄件者
   - 寄出的信是否會自動出現在「寄件備份」。如果不會，再把 `SAVE_SENT_COPY` 設成 `true`
+- OAuth 登入通過官方 SDK v2 client 的本機測試，**還沒有用真實的 Claude 連接器驗證過**
 - 審批簽章的金鑰在每次啟動時重新產生，所以重新啟動後，還沒完成的審批會失效
 
 ## 狀態

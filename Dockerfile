@@ -13,6 +13,8 @@ ENV NODE_ENV=production \
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY src ./src
+# OAuth 登入狀態的存放位置（掛 volume 時會沿用這裡的擁有者）
+RUN mkdir -p /data && chown bun:bun /data
 # 以映像內建的非 root 使用者執行
 USER bun
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

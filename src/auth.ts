@@ -5,6 +5,11 @@ function sha256(value: string): Buffer {
   return createHash("sha256").update(value).digest();
 }
 
+// 先雜湊成固定長度再做常數時間比較，避免從回應時間推測內容或長度
+export function secretsEqual(a: string, b: string): boolean {
+  return timingSafeEqual(sha256(a), sha256(b));
+}
+
 // 驗證 Authorization: Bearer <token>。先雜湊成固定長度再做常數時間比較，
 // 避免從回應時間推測 token 內容或長度；所有 token 都比對一次，不提早結束。
 export function authenticate(

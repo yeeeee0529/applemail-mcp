@@ -8,6 +8,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { authenticate } from "./auth.ts";
 import type { AuthToken } from "./config.ts";
+import type { OAuthProvider } from "./oauth/provider.ts";
 import type { McpServerFactory } from "./server.ts";
 
 export const MCP_PATH = "/mcp";
@@ -54,6 +55,7 @@ function unauthorized(): Response {
 export function createHttpHandler(
   factory: McpServerFactory,
   tokens: AuthToken[],
+  oauth?: OAuthProvider,
 ): HttpHandler {
   const modern = createMcpHandler(() => factory(), { legacy: "reject" });
   const sessions = new Map<string, LegacySession>();
@@ -73,6 +75,16 @@ export function createHttpHandler(
     }
   }, SESSION_SWEEP_MS);
   sweep.unref?.();
+
+  // 先比對 MCP_AUTH_TOKENS；沒有符合且啟用 OAuth 時，才當成 OAuth access token 驗證
+  async function resolveAuth(request: Request): Promise<AuthInfo | Response> {
+    const header = request.headers.get("authorization");
+    const client = authenticate(header, tokens);
+    if (client) {
+      return { token: client.token, clientId: client.name, scopes: [] };
+    }
+    return oauth ? oauth.authenticate(header) : unauthorized();
+  }
 
   async function handleLegacy(
     request: Request,
@@ -146,16 +158,13 @@ export function createHttpHandler(
         return new Response("ok");
       }
       if (url.pathname !== MCP_PATH) {
+        const response = await oauth?.handle(request);
+        if (response) return response;
         return new Response("Not Found", { status: 404 });
       }
 
-      const client = authenticate(request.headers.get("authorization"), tokens);
-      if (!client) return unauthorized();
-      const authInfo: AuthInfo = {
-        token: client.token,
-        clientId: client.name,
-        scopes: [],
-      };
+      const authInfo = await resolveAuth(request);
+      if (authInfo instanceof Response) return authInfo;
 
       if (await isLegacyRequest(request)) {
         return handleLegacy(request, authInfo);
@@ -167,6 +176,7 @@ export function createHttpHandler(
       clearInterval(sweep);
       await Promise.all([...sessions.keys()].map(closeSession));
       await modern.close();
+      oauth?.close();
     },
 
     sessionCount: () => sessions.size,
