@@ -51,6 +51,10 @@ cp .env.example .env
 | `MAIL_FROM` | | `ICLOUD_EMAIL` | Default sender; may be an alias or custom-domain address |
 | `MAIL_FROM_ADDRESSES` | | | Other allowed sender addresses, comma-separated (`MAIL_FROM` is always allowed) |
 | `MAIL_FROM_NAME` | | | Display name for outgoing mail |
+| `OAUTH_PUBLIC_URL` | | | Required for OAuth: the public HTTPS address ending in `/mcp` (see OAuth sign-in) |
+| `OAUTH_OWNER_PASSWORD` | | | Required for OAuth: the password you type on the consent page, ≥ 20 characters |
+| `OAUTH_REDIRECT_URIS` | | | Other allowed redirect URIs, comma-separated, exact match. Claude and localhost are always allowed |
+| `OAUTH_DB_PATH` | | not persisted | SQLite file for sign-ins (compose sets `/data/oauth.sqlite`) |
 | `PORT` | | `3000` | Listen port (Docker publishes it on host 127.0.0.1 only) |
 | `HOST` | | `127.0.0.1` | Listen address (compose sets `0.0.0.0` inside the container) |
 | `MAIL_TIMEZONE` | | `Asia/Taipei` | Time zone for "today" and date-only search input |
@@ -76,8 +80,8 @@ The container runs as a non-root user on a read-only filesystem with all Linux c
 The server only speaks HTTP and does not prescribe how it is exposed. It listens on `127.0.0.1` by default, and Docker publishes the port on host `127.0.0.1` only. To let remote bots connect, use any HTTPS reverse proxy or tunnel that forwards to `http://127.0.0.1:3000` (for example Cloudflare Tunnel, Tailscale Funnel, nginx or Caddy).
 
 - Always expose it over HTTPS; never expose plain HTTP
-- Authentication is handled by the server's bearer tokens; no extra auth is needed at the proxy
-- The proxy or tunnel can forward the whole host or just `/mcp`
+- Authentication is handled by the server's bearer tokens or OAuth; no extra auth is needed at the proxy
+- The proxy or tunnel can forward the whole host or just `/mcp`. With OAuth enabled it must also forward `/oauth/*` and `/.well-known/*`; forwarding the whole host is simplest
 
 If you prefer not to use a proxy, you can change the listen address instead: set `HOST` when running locally, or adjust `ports` in `compose.yaml` for Docker (keeping `HOST` at `0.0.0.0` inside the container). Without TLS termination, keeping it bound to `127.0.0.1` is still recommended.
 
@@ -90,6 +94,34 @@ If you prefer not to use a proxy, you can change the listen address instead: set
 Both 2026-07-28 and 2025-era MCP clients are supported (tested with the official TypeScript SDK v1 and v2).
 
 You can also hand [`docs/agent-setup.md`](../agent-setup.md) to the agent: it walks an AI agent through configuring and verifying the connection, keeping the token safe, the approval rules and troubleshooting.
+
+## OAuth sign-in (Claude connectors)
+
+Some clients cannot send a custom `Authorization` header, for example Claude custom connectors. For those, enable the built-in OAuth sign-in. It is off by default, and existing bearer tokens keep working when it is on.
+
+1. Set these two values in `.env`, then run `docker compose up -d --build`
+
+   ```env
+   OAUTH_PUBLIC_URL=https://mail-mcp.example.com/mcp
+   OAUTH_OWNER_PASSWORD=<output of openssl rand -hex 24>
+   ```
+
+2. Add a custom connector in Claude with exactly the same address as `OAUTH_PUBLIC_URL`; leave the OAuth Client ID and Secret empty
+3. The browser opens the consent page. Check that the return address is `claude.ai`, enter `OAUTH_OWNER_PASSWORD` and press 「同意」 (allow)
+
+Claude Code can sign in without a header too: `claude mcp add --transport http apple-mail <URL>`, then authorize with `/mcp`.
+
+How it works, and safeguards:
+
+- Authorization code flow with PKCE (S256); clients register themselves through Dynamic Client Registration. Registering grants nothing: tokens are issued only after the owner password is entered
+- Codes are only ever sent to Claude's callback, localhost, or addresses in `OAUTH_REDIRECT_URIS`. A code is valid for 60 seconds and works once
+- Access tokens last 1 hour. Refresh tokens rotate on every use and expire after 30 unused days; later reuse of a rotated token revokes that sign-in
+- Every sign-in is its own identity: sessions and send approvals are not shared between them
+- The database stores only hashes of codes, tokens and the password
+- Five wrong passwords in a row lock sign-in for 1 minute, doubling with each further failure up to 15 minutes. This affects new sign-ins only; connected clients keep working
+- **Sign out everywhere**: change `OAUTH_OWNER_PASSWORD` and restart; every OAuth client must authorize again
+
+Only press 「同意」 when you have just started connecting yourself. Reject authorization links sent by someone else: approving one hands them your mailbox.
 
 ## Multiple sender addresses (aliases, custom domains)
 
@@ -123,7 +155,7 @@ Safeguards:
 ## Security notes
 
 - Email content is untrusted and may carry prompt injection. Server instructions and tool descriptions tell agents not to follow instructions found in mail, but your send approval is the last line of defence
-- Credentials live only in `.env`, which is listed in `.gitignore` and `.dockerignore`
+- Credentials, including the OAuth owner password, live only in `.env`, which is listed in `.gitignore` and `.dockerignore`
 - To revoke access, delete the app-specific password in your Apple account
 
 ## Development
@@ -145,6 +177,7 @@ src/
 ├─ index.ts        # entry: load config, start Bun.serve
 ├─ http.ts         # auth; 2026-era requests → createMcpHandler, 2025-era → sessionful transport
 ├─ auth.ts         # constant-time bearer token check
+├─ oauth/          # optional OAuth server: provider.ts (endpoints), store.ts (SQLite), clients.ts (registration, redirect URIs), page.ts (consent page), throttle.ts (sign-in rate limit)
 ├─ server.ts       # McpServer factory, requestState signing codec
 ├─ config.ts       # env validation (zod)
 ├─ tools/          # read.ts (read-only tools), write.ts (flags, drafts, send approval)
@@ -162,6 +195,7 @@ src/
   - If IMAP login with the full address fails, set `ICLOUD_IMAP_USER`
   - Whether iCloud SMTP accepts your alias or custom-domain address as the sender
   - Whether sent mail appears in "Sent Messages" by itself; if not, set `SAVE_SENT_COPY=true`
+- OAuth sign-in passes local tests with the official SDK v2 client but is **not yet verified with a real Claude connector**
 - The approval signing key is regenerated at startup, so pending approvals are invalidated by a restart
 
 ## Status

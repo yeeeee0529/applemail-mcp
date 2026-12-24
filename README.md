@@ -14,6 +14,8 @@ An MCP server for **iCloud Mail**: it lets AI agent bots read, search, mark, dra
 
 Drafts and sent mail can use any allowlisted alias or custom-domain address of the account (`MAIL_FROM`, `MAIL_FROM_ADDRESSES`); replies use the address the original was sent to.
 
+Clients authenticate with a bearer token, or by OAuth sign-in when enabled (`OAUTH_PUBLIC_URL`, `OAUTH_OWNER_PASSWORD`), which Claude custom connectors need.
+
 ## Requirements
 
 - Docker (with Compose), or Bun ≥ 1.4 for local development

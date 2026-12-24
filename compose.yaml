@@ -9,12 +9,19 @@ services:
       # 容器內必須監聽所有介面，對外則只發佈到主機的 127.0.0.1
       HOST: 0.0.0.0
       PORT: ${PORT:-3000}
+      # 只有設定 OAUTH_PUBLIC_URL 和 OAUTH_OWNER_PASSWORD 時才會用到
+      OAUTH_DB_PATH: /data/oauth.sqlite
     ports:
       - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
     read_only: true
     tmpfs:
       - /tmp
+    volumes:
+      - oauth-data:/data
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
+
+volumes:
+  oauth-data:
